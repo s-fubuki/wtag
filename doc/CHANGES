@@ -1,5 +1,50 @@
 # -*- mode: org -*-
 #+OPTIONS: H:1
+* Sat Oct 31 09:04:57 2026
+** mf-lib-flac.el: 2.2
+*** fix: `mf-flac-tag-read'
+ ヘッダ再読み込みが発生したとき block を再取得していなかったバグを修正.
+
+** mf-lib-var.el: 2.3
+*** add: require seq.el.
+
+** wtag.el: 4.19
+*** fix: ジャケセット時の D&D の emacs 31 対応.
+ Emacs 31 で Drug & Drop でのアートワーク・セットがうまく動かなくなったので
+ アプローチを変更し 30 でも 31 でも動くようにする.
+
+ テストできるのは Windows 10/11 のみなので
+ 他のプラットホームでの動作は未確認.
+ カスタム変数 `wtag-dnd-protocol-alist' でトリガーされる関数を改造すれば動くかもしれません.
+
+ これに伴ない `wtag-writable-mode' 時にカーソルの移動を制限するため利用している
+ `cursor-intangible-mode' でエラーが出るようになったのでイネーブルするタイミングを見直す.
+ 標準附属コマンドなので無効化するためのカスタム変数 `wtag-cursor-intangible' は廃止.
+
+*** change: `wtag-vew-mode-map' のバインド "\M-ss" (`wtag-initial-sort-function') を廃止.
+ あまり使わずメニューから実行することになるため.
+ 代わりに上下のウィンドウを入れ替える `wtag-swap-screen' をバインド.
+
+*** fix: `wtag-mouse-load'
+ - カスタム変数 `wtag-force-load' が non-nil だと image buffer 側に D&D しても反応しなかったバグを修正.
+ - ルートによっては :parent-buffer が正しくセットされないバグを修正.
+
+*** fix: `wtag-index-buffer-name'
+ この中の rx の eval で評価する変数 `wtag-artwork-buffer-prefix' が
+ バイトコンパイルで未定義エラーになるので eval -> literal に変更.
+
+*** fix: 関数 `wtag-flush-tag' in `wtag-tmp-artwork'
+ ソースにするアートワークが無いとエラーになっていた. その場合 nil を戻すようにする.
+
+*** chnage: 各移動で push-mark するのを廃止
+ push-mark が饒舌になっていて `wtag-view-mode' 上でやかましいので
+ 有用に使うこともなかったのでとりあえず廃止.
+ 但し `wtag-all-title-erase' のものだけは残しておく.
+
+*** add: defgroup `wtag' に :version "31.1" を追加.
+*** fix: `wtag-popup-artwark' が動かなくなっていたのを修正.
+*** fix: writable cancel し続けるとメモリ上の元の保存画面が失なわれるバグ修正.
+
 * Sat Jul 25 14:56:07 2026
 ** wtag-cache.el: 1.2
 *** add: カスタム変数 `wtag-cache-ignore-directory'

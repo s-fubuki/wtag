@@ -3,7 +3,7 @@
 ;; Copyright (C) 2020-2026 fubuki
 
 ;; Author:  fubuki at frill.org
-;; Version: $Revision: 2.2 $$Name:  $
+;; Version: $Revision: 2.3 $$Name:  $
 ;; Keywords: multimedia
 
 ;; This program is free software; you can redistribute it and/or modify
@@ -26,8 +26,9 @@
 ;;; Code:
 
 (require 'rx)
+(require 'seq)
 
-(defconst mf-lib-var-version "$Revision: 2.2 $$Name:  $")
+(defconst mf-lib-var-version "$Revision: 2.3 $$Name:  $")
 
 (defvar mf-function-list  nil)
 (defvar mf-lib-suffix-all nil)

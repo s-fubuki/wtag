@@ -1,8 +1,8 @@
 ;;; mf-lib-flac.el --- This library for mf-tag-write.el -*- lexical-binding:t -*-
-;; Copyright (C) 2020-2025 fubuki
+;; Copyright (C) 2020-2026 fubuki
 
 ;; Author: fubuki at frill.org
-;; Version: @(#)$Revision: 2.1 $$Nmae$
+;; Version: @(#)$Revision: 2.2 $$Nmae$
 ;; Keywords: multimedia
 
 ;; This program is free software: you can redistribute it and/or modify
@@ -33,7 +33,7 @@
 
 ;;; Code:
 
-(defconst mf-lib-flac-version "@(#)$Revision: 2.1 $$Nmae$")
+(defconst mf-lib-flac-version "@(#)$Revision: 2.2 $$Nmae$")
 
 (require 'mf-lib-var)
 
@@ -632,7 +632,9 @@ NO-BINARY が non-nil ならイメージタグは含めない."
                file fsize hsize (round (/ (* hsize 100.0) fsize)))
       (erase-buffer)
       (insert-file-contents-literally file nil 0 hsize)
-      (goto-char pos))
+      (goto-char pos)
+      (setq meta (mf-flac-meta-block-collect pos))
+      (or (car meta) (error "Header cannot be fully read, so increase the size")))
      ;; ヘッダがすべて得られてデータサイズが判るので時間計算ができる.
      (t
       (setq hsize (let ((las (car (last meta))))

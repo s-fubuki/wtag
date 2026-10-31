@@ -2,7 +2,7 @@
 ;; Copyright (C) 2019 .. 2026 fubuki
 
 ;; Author: fubuki at frill.org
-;; Version: @(#)$Revision: 4.18 $$Name:  $
+;; Version: @(#)$Revision: 4.19 $$Name:  $
 ;; Keywords: multimedia
 
 ;; This program is free software: you can redistribute it and/or modify
@@ -40,11 +40,13 @@
 (require 'keymap)
 (require 'seq)
 (require 'wtag-cache nil 'noerror)
+(require 'dnd)
 
 (defgroup wtag nil
   "Writable music file tag."
   :group 'music-file
   :version "26.3"
+  :version "31.1"
   :prefix "wtag-")
 
 (defvar wtag-test nil "真なら書き換えが実行されない.")
@@ -74,8 +76,8 @@
 (defun wtag-set (prop val)
   (setq wtag-works (plist-put wtag-works prop val)))
 
-(defconst wtag-version "@(#)$Revision: 4.18 $$Name:  $")
-(defconst wtag-emacs-version "GNU Emacs 30.0.50 (build 1, x86_64-w64-mingw32) of 2023-04-16")
+(defconst wtag-version "@(#)$Revision: 4.19 $$Name:  $")
+(defconst wtag-emacs-version "GNU Emacs 31.0.91 (build 2, x86_64-w64-mingw32) of 2026-07-25")
 
 (defcustom wtag-without-query '()
   "non-nil なら実行時の問い合わせのあるコマンドの問い合わせを無くす.
@@ -141,7 +143,18 @@ D&D 主軸ならここを数値指定し `wtag-artwork-keep' を t にしてお�
   "non-nil なら `wtag-artwork-load' が Interactive のときプレビューされる."
   :type 'boolean
   :group 'wtag)
-  
+
+(defcustom wtag-dnd-protocol-alist
+  '(("^file:///" . wtag-mouse-load)
+    ("^file://" . wtag-mouse-load)
+    ("^file:" . wtag-mouse-load)
+    ("^file:[^/]" . wtag-mouse-load)) ;; windows-nt
+  "アートワークを Drag and Drop するアクション.
+system-type windows-nt でしか動作確認していないので、
+`wtag-mouse-load' を調整すれば他プラットホームでもいけるかもしれません."
+  :type  '(repeat (cons regexp function))
+  :group 'wtag)
+
 (defcustom wtag-no-backup t
   "non-nil ならバックアップファイルを作らない.
 backup file を作らなくても元のファイルは(今の Emacs であれば)
@@ -283,8 +296,7 @@ force なら元データにソートタグが含まれていなくても追加�
   :type  'string
   :group 'wtag)
 
-(or (boundp 'cursor-intangible-mode) (defvar cursor-intangible-mode nil))
-
+(make-obsolete-variable 'wtag-cursor-intangible "mode により制御するため廃止" "4.19")
 (defcustom wtag-cursor-intangible t
   "non-nil なら非編集領域を避けてカーソルが動く.
 マイナーモード `cursor-intangible-mode' を使うので
@@ -903,6 +915,21 @@ For custom variable `mf-lib-mp3.el:mf-mp3-sjis-force'."
           name)))
   (generate-new-buffer-name (concat name wtag-index-buffer-suffix)))
 
+(defun wtag-index-buffer-name (str)
+  "artwork buffer name, または index buffer name を index buffer name にして戻す."
+  (let (tmp)
+    (setq tmp
+          (replace-regexp-in-string
+           (regexp-opt (list wtag-index-buffer-suffix wtag-artwork-buffer-suffix))
+           wtag-index-buffer-suffix
+           str))
+    (string-match
+     (rx bol (? (literal wtag-artwork-buffer-prefix))
+         (group-n 1 (+ anychar))
+         eol)
+     tmp)
+    (match-string 1 tmp)))
+
 (defun wtag-artwork-buffer-name (index-name)
   "INDEX-NAME から artwork buffer name を生成する.
 INDEX-NAME は index buffer name."
@@ -1072,6 +1099,19 @@ INDEX-NAME は index buffer name."
       (setq tmp (string-to-number (or (mf-alias-get 'disk a) "1")))
       (setq disk (max disk tmp)))))
 
+(defvar wtag-startup-function #'wtag-startup-function)
+(defvar wtag-quit-function #'wtag-quit-function )
+
+(defun wtag-startup-function ()
+  (when (eq system-type 'windows-nt)
+    (advice-add 'w32-drag-n-drop :around #'wtag-w32-drag-n-drop)))
+
+(defun wtag-quit-function ()
+  (when (eq this-command 'wtag-exit)
+    (advice-remove 'w32-drag-n-drop #'wtag-w32-drag-n-drop)
+    (remove-hook 'wtag-view-mode-hook wtag-startup-function)
+    (remove-hook 'wtag-quit-hook wtag-quit-function)))
+
 ;;;###autoload
 (defun dired-wtag (&optional prefix)
   "`wtag' の Dired 用ラッパー."
@@ -1095,10 +1135,12 @@ See: `wtag-view-mode', `wtag-writable-mode', `wtag-image-mode'."
     (setq result (funcall wtag-directory-files-list-func dir))
     (unless result (error "No music file"))
     (wtag-already-exists-buffer-kill dir)
+    (add-hook 'wtag-view-mode-hook wtag-startup-function)
+    (add-hook 'wtag-quit-hook wtag-quit-function)
     (setq base (or (mf-alias-get 'album (car result)) "*NULL*")
           buff     (wtag-buffer-name base)
           art-buff (wtag-artwork-buffer-name buff))
-    (run-hooks 'wtag-startup-hook)
+    (run-hooks 'wtag-startup-hook) ; obsolete 2.30 -> wtag-view-mode-hook.
     (with-current-buffer (get-buffer-create buff)
       (wtag-set :window-configuration wconf)
       (wtag-set :base-name base)
@@ -1474,14 +1516,12 @@ wtag-writable-mode のときはその情報に置き換えるか問い合わせ�
                                      (?y old-year    . end-year)
                                      (?m old-comment . end-comment)))))
               beg end)
-          (and cursor-intangible-mode (cursor-intangible-mode -1))
           (setq beg (let* ((pos (next-single-property-change (point-min) (car range))))
                       (next-single-property-change pos (car range)))
                 end (next-single-property-change beg (cdr range)))
           (goto-char beg)
           (kill-region beg end)
-          (insert data)
-          (and wtag-cursor-intangible (cursor-intangible-mode 1)))))))
+          (insert data))))))
 
 (defun wtag-different-cover-mode-quit ()
   (interactive)
@@ -1531,9 +1571,9 @@ wtag-writable-mode のときはその情報に置き換えるか問い合わせ�
         (wtag-invisible-show-all)
         (setq buffer-read-only nil)
         (wtag-protect wtag-current-mode wtag-comment-tag)
-        (wtag-writable-mode)
         (and (bolp) (forward-char))
-        (and wtag-cursor-intangible (cursor-intangible-mode 1))
+        (if (get-text-property (point) 'read-only) (wtag-next-tag 1))
+        (wtag-writable-mode)
         (buffer-enable-undo)))))
 
 (defun wtag-read-only-visualiz ()
@@ -1905,16 +1945,17 @@ title のときは `wtag-regular-file-name-re' と `wtag-regular-file-name' の�
 
 (defun wtag-tmp-artwork ()
   (let ((coding-system-for-write 'no-conversion))
-    (or wtag-tmp-artwork
-        (let ((tmp (expand-file-name
-                    (make-temp-name "wtag")
-                    temporary-file-directory)))
-          (with-current-buffer (wtag-get :artwork-buffer)
-            (write-region (point-min) (point-max)
-                          (setq tmp (format "%s.%s" tmp (wtag-image-type)))
-                          nil 'silent))
-          (setq mf-include-file-name (wtag-get :include-file-name) ; for `mf-tag-write.el'.
-                wtag-tmp-artwork tmp)))))
+    (and (wtag-get :artwork-buffer)
+         (or wtag-tmp-artwork
+             (let ((tmp (expand-file-name
+                         (make-temp-name "wtag")
+                         temporary-file-directory)))
+               (with-current-buffer (wtag-get :artwork-buffer)
+                 (write-region (point-min) (point-max)
+                               (setq tmp (format "%s.%s" tmp (wtag-image-type)))
+                               nil 'silent))
+               (setq mf-include-file-name (wtag-get :include-file-name) ; for `mf-tag-write.el'.
+                     wtag-tmp-artwork tmp))))))
 
 (defun wtag-flush-tag (prefix)
   "フィニッシュ関数.
@@ -1926,9 +1967,9 @@ PREFIX が在れば未変更でも強制的に表示データに書換る."
                            (buffer-modified-p (get-buffer (wtag-get :artwork-buffer)))))
         keep-name new-aartist new-album new-genre new-year new-comment
         old-aartist old-album old-genre old-year old-comment directory tmp)
-    (wtag-popup-artwark)
+    ;; (wtag-popup-artwark)
     (buffer-disable-undo)
-    (when wtag-cursor-intangible (cursor-intangible-mode -1))
+    (cursor-intangible-mode -1)
     (goto-char (point-min))
     (setq new-aartist (wtag-get-name 'old-aartist 'end-aartist)
           new-album   (wtag-get-name 'old-album   'end-album)
@@ -1994,9 +2035,9 @@ PREFIX が在れば未変更でも強制的に表示データに書換る."
                    (or force (not (string-equal new-comment old-comment))))
           (push (wtag-cons 'comment new-comment) tags))
         ;; Album cover artwork.
-        (when (or force modify-cover (wtag-image-filename-exist))
+        (when (or force (and modify-cover (wtag-image-filename-exist)))
           (let ((file (or (wtag-image-filename-exist) (wtag-tmp-artwork))))
-            (push (wtag-cons 'cover file) tags)))
+            (and file (push (wtag-cons 'cover file) tags))))
         ;; File re-write.
         (when tags
           (setq tags (mapcar
@@ -2119,39 +2160,38 @@ ARG はリピート数."
         (cc  (current-column))
         (lmv line-move-visual)
         mode)
-    (save-cursor-intangible-mode
-     (unless (eq last-command 'wtag-next-line) (push-mark))
-     (unless (and lmv (eq last-command 'wtag-next-line))
-       (setq temporary-goal-column cc))
-     (dotimes (_ arg)
-       (if (setq mode (cdr (wtag-2nd-area)))
-           (progn
-             (forward-line)
-             (move-to-column cc)
-             ;; 真下が read-only(エリア外) なら 後方 MODE(end-***) へ移動.
-             (if (get-text-property (point) 'read-only)
-                 (goto-char
-                  (next-single-property-change
-                   (line-beginning-position) mode nil (line-end-position)))
-               ;; read-only でなければエリア内なのでカレントに居座わる.
-               ;; 但しひとつ前に実行したコマンドも
-               ;; このコマンドならそのときのカレントに移動する.
-               ;; が、それが現在行の MODE(end-xxx) より前方なら MODE に移動.
-               ;; temporary-goal-column は依然維持される.
-               (let ((ec (- (next-single-property-change
-                             (line-beginning-position) mode nil
-                             (line-end-position))
-                            (line-beginning-position))))
-                 (if (eq last-command 'wtag-next-line)
-                     (if (< ec tc)
-                         (move-to-column ec)
-                       (move-to-column tc)))))
-             (and (not lmv) (setq temporary-goal-column (current-column))))
-         (line-move arg))))))
+    ;; (unless (eq last-command 'wtag-next-line) (push-mark))
+    (unless (and lmv (eq last-command 'wtag-next-line))
+      (setq temporary-goal-column cc))
+    (dotimes (_ arg)
+      (if (setq mode (cdr (wtag-2nd-area)))
+          (progn
+            (forward-line)
+            (move-to-column cc)
+            ;; 真下が read-only(エリア外) なら 後方 MODE(end-***) へ移動.
+            (if (get-text-property (point) 'read-only)
+                (goto-char
+                 (next-single-property-change
+                  (line-beginning-position) mode nil (line-end-position)))
+              ;; read-only でなければエリア内なのでカレントに居座わる.
+              ;; 但しひとつ前に実行したコマンドも
+              ;; このコマンドならそのときのカレントに移動する.
+              ;; が、それが現在行の MODE(end-xxx) より前方なら MODE に移動.
+              ;; temporary-goal-column は依然維持される.
+              (let ((ec (- (next-single-property-change
+                            (line-beginning-position) mode nil
+                            (line-end-position))
+                           (line-beginning-position))))
+                (if (eq last-command 'wtag-next-line)
+                    (if (< ec tc)
+                        (move-to-column ec)
+                      (move-to-column tc)))))
+            (and (not lmv) (setq temporary-goal-column (current-column))))
+        (line-move arg)))))
 
 (defun wtag-previous-line (&optional arg)
   (interactive "p")
-  (unless (eq last-command 'wtag-previous-line) (push-mark))
+  ;; (unless (eq last-command 'wtag-previous-line) (push-mark))
   (line-move (- arg)))
 
 (defun wtag-beginning-of-line (arg)
@@ -2193,41 +2233,39 @@ ARG 等は `wtag-beginning-of-line' を参照."
 (defun wtag-next-tag (arg)
   "次の編集ブロックへ移動."
   (interactive "p")
-  (save-cursor-intangible-mode
-   (unless (eq last-command 'wtag-next-tag) (push-mark))
-   (condition-case nil
-       (dotimes (_ arg)
-         (unless (get-text-property (point) 'rear-nonsticky)
-           (goto-char (next-single-property-change (point) 'rear-nonsticky)))
-         (forward-char))
-     (error (progn
-              (goto-char (1- (point-max)))
-              (while (get-text-property (point) 'read-only)
-                (backward-char))
-              (ding))))))
+  ;; (unless (eq last-command 'wtag-next-tag) (push-mark))
+  (condition-case nil
+      (dotimes (_ arg)
+        (unless (get-text-property (point) 'rear-nonsticky)
+          (goto-char (next-single-property-change (point) 'rear-nonsticky)))
+        (forward-char))
+    (error (progn
+             (goto-char (1- (point-max)))
+             (while (get-text-property (point) 'read-only)
+               (backward-char))
+             (ding)))))
 
 (defun wtag-previous-tag (arg)
   "前の編集ブロックへ移動."
   (interactive "p")
-  (save-cursor-intangible-mode
-   (unless (eq last-command 'wtag-previous-tag) (push-mark))
-   (condition-case nil
-       (dotimes (_ arg)
-         (cond
-          ((and (get-text-property (1- (point)) 'rear-nonsticky)
-                (get-text-property (- (point) 2) 'rear-nonsticky))
-           (backward-char))
-          ((get-text-property (1- (point)) 'rear-nonsticky)
-           (dotimes (_ 2)
-             (goto-char (previous-single-property-change (point) 'rear-nonsticky))))
-          (t
-           (dotimes (_ 3)
-             (goto-char (previous-single-property-change (point) 'rear-nonsticky))))))
-     (error (progn
-              (goto-char (point-min))
-              (while (get-text-property (point) 'read-only)
-                (forward-char))
-              (ding))))))
+  ;; (unless (eq last-command 'wtag-previous-tag) (push-mark))
+  (condition-case nil
+      (dotimes (_ arg)
+        (cond
+         ((and (get-text-property (1- (point)) 'rear-nonsticky)
+               (get-text-property (- (point) 2) 'rear-nonsticky))
+          (backward-char))
+         ((get-text-property (1- (point)) 'rear-nonsticky)
+          (dotimes (_ 2)
+            (goto-char (previous-single-property-change (point) 'rear-nonsticky))))
+         (t
+          (dotimes (_ 3)
+            (goto-char (previous-single-property-change (point) 'rear-nonsticky))))))
+    (error (progn
+             (goto-char (point-min))
+             (while (get-text-property (point) 'read-only)
+               (forward-char))
+             (ding)))))
 
 (defun wtag-prop-range (pos prop)
   (let (beg end)
@@ -2761,55 +2799,85 @@ length は marker の 2バイト分を除いたセグメントの長さ.
                     (eq major-mode 'wtag-writable-mode))
                 (throw 'out (current-buffer))))))))
 
-(defun wtag-mouse-load (event)
-  "ファイルをマウス左ボタンで Emacs にドラッグ&ドロップ.
-* 画像ファイル:
- wtag-writable-mode ならアートワークにセットされる.
+(defun wtag-return-to-index (buff)
+  (let ((win (car (get-buffer-window-list
+                   (wtag-index-buffer-name (buffer-name buff))))))
+    (and win (select-window win))))
 
+(defun wtag-swap-screen (&optional prefix)
+  "Swap two screen.
+PREFIX でカーソル非追従(同位置になったウィンドウにとどまる)."
+  (interactive "P")
+  (let ((thiswin (selected-window))
+        (nextbuf (window-buffer (next-window))))
+    (set-window-buffer (next-window) (window-buffer))
+    (set-window-buffer thiswin nextbuf)
+    (or prefix (other-window 1))))
+
+;; (cursor-sensor-inhibit t)
+(defun wtag-w32-drag-n-drop (org event &optional new-frame)
+  (let ((mode (symbol-name major-mode))
+        result)
+    ;; wtag-quit 終了の場合、表示されていないだけでバッファは残っているため
+    ;; wtag buffer に再フォーカスされたときのために振り分けが必要.
+    (if (string-match-p "\\`wtag-" mode)
+        (progn
+          (and (bolp) (forward-char)) ; emacs 31 predisplay hook eroor 回避策
+          (setq result (funcall org event new-frame))
+          ;; dnd 関数をラップしている `w32-drag-n-drop' が
+          ;; Drop したバッファをカレントにしてしまうため
+          ;; dnd 関数でカレントをセットし直しても戻されてしまうため包囲の外で移動.
+          (wtag-return-to-index (current-buffer)))
+      (setq result (funcall org event new-frame)))
+    result))
+
+(defun wtag-mouse-load (uri act)
+  "ファイルをマウス左ボタンで Emacs にドラッグ&ドロップ.
+* 画像ファイル: wtag-writable-mode ならアートワークにセットされる.
 変数 `wtag-force-load' が NON-NIL なら wtag-view-mode でも実行される.
 `query' ならそのとき問い合わせが入る.
 `keep' なら加えて前のアートワークがファイルに待避される.
-
-* 音楽ファイル:
- wtag-view-mode でないと無効.
+* 音楽ファイル: wtag-view-mode でないと無効.
  実行後バッファをリロードするので、writable だとそのときの編集内容が失なわれてしまうため.
 尚 Windows でしか使えない機能のよう(?)."
-  (interactive "e")
-  (let* ((file (car (mf-third event)))
+  ;;  (interactive)
+  (let* ((file (dnd-get-local-file-name uri))
          (idx  (wtag-active-buffer))
          (force wtag-force-load)
          (func (assoc-default file wtag-mouse-funcs #'string-match)))
-    (unless (eq (current-buffer) idx) (set-buffer idx))
-    ;; D&D か?
-    (when (eq (car event) 'drag-n-drop)
-      (cond
-       ;; Image File でライタブルか?
-       ((and (string-match mf-image-regexp file)
-             (eq major-mode 'wtag-writable-mode))
-        (funcall func file))
-       ;; Image FIle で *非* ライタブルか?
-       ((string-match mf-image-regexp file)
-        ;; 変数 wtag-force-load の状態は?
-        (when (cond
-               ((or (and (null wtag-force-timer) (integerp force))
-                    (eq force 'query))
-                (y-or-n-p "Writable Go?"))
-               ((or force wtag-force-timer)
-                t))
-          (and (integerp force)
-               (progn (when wtag-force-timer (cancel-timer wtag-force-timer)) t)
-               (setq wtag-force-timer
-                     (run-at-time force nil #'(lambda () (setq wtag-force-timer nil)))))
-          (with-current-buffer idx (wtag-writable-tag))
-          (funcall func file)))
-       ;; Music File か?
-       ((and (string-match (mf-re-suffix mf-lib-suffix-all) file)
-             ;; *非* Writable mode か?
-             (eq major-mode 'wtag-view-mode))
-        (funcall func file))
-       (t
-        (ding)
-        (message wtag-unknown file))))))
+    (cond
+     ;; Image File でライタブル?
+     ((and (string-match mf-image-regexp file)
+           (eq (with-current-buffer idx major-mode) 'wtag-writable-mode))
+      (funcall func file))
+     ;; Image FIle で *非* ライタブル?
+     ((string-match mf-image-regexp file)
+      ;; 変数 wtag-force-load の状態?
+      (when (cond
+             ((or (and (null wtag-force-timer) (integerp force))
+                  (eq force 'query))
+              (y-or-n-p "Writable Go?"))
+             ((or force wtag-force-timer)
+              t))
+        (and (integerp force)
+             (progn (when wtag-force-timer (cancel-timer wtag-force-timer)) t)
+             (setq wtag-force-timer
+                   (run-at-time force nil #'(lambda () (setq wtag-force-timer nil)))))
+        (with-current-buffer idx (wtag-writable-tag))
+        (funcall func file)))
+     ;; Music File?
+     ((and (string-match (mf-re-suffix mf-lib-suffix-all) file)
+           ;; *非* Writable mode か?
+           (eq major-mode 'wtag-view-mode))
+      (funcall func file))
+     (t
+      (ding)
+      (message wtag-unknown file)))
+    (when (one-window-p)
+      (split-window)
+      (set-window-buffer nil idx))
+    (and (not (eq system-type 'windows-nt)) (wtag-return-to-index idx))
+    act))
 
 (defun wtag-filename-extention (file)
   "FILE の ext を返す. ext が無ければ(或いはドットで終わっていれば) \"\".
@@ -2863,7 +2931,7 @@ interactive のときロード前にプレビュー表示され、問い合わ�
                              wtag-artwork-select-last-directory))))
        (read-file-name "image: "))
      (list file)))
-  (let* ((parent (current-buffer))
+  (let* ((parent (get-buffer (wtag-index-buffer-name (buffer-name (current-buffer)))))
          (buff (or name (wtag-artwork-buffer-name (buffer-name parent))))
          (image-auto-resize wtag-image-auto-resize)
          (ext (wtag-filename-extention file-or-object)))
@@ -2899,13 +2967,19 @@ interactive のときロード前にプレビュー表示され、問い合わ�
       (wtag-set :artwork-buffer (buffer-name buff))
       (buffer-name buff))))
 
+;; (defun wtag-set-window (buff)
+;;   (if (wtag-get :old-cover)
+;;       (set-window-buffer nil buff)
+;;     (save-selected-window
+;;       (and (window-prev-sibling)
+;;            (select-window (window-prev-sibling)))
+;;       (set-window-buffer nil buff))))
+
 (defun wtag-set-window (buff)
   (if (wtag-get :old-cover)
       (set-window-buffer nil buff)
     (save-selected-window
-      (and (window-prev-sibling)
-           (select-window (window-prev-sibling)))
-      (set-window-buffer nil buff))))
+      (set-window-buffer (next-window) buff))))
 
 (defun wtag-recovery-artwork (cover)
   "COVER 画像をバッファに復帰する.
@@ -2954,14 +3028,22 @@ interactive のときロード前にプレビュー表示され、問い合わ�
     (wtag-init-buffer dir buff)
     (message nil)))
 
+;; index buffer が分割されているケースなどが考慮されていない
 (defun wtag-popup-artwark ()
   (interactive)
-  (let ((buff  (current-buffer))
-        (abuff (wtag-get :artwork-buffer)))
-    (and abuff (get-buffer abuff)
-         (not (window-live-p (get-buffer-window abuff)))
-         (switch-to-buffer abuff)
-         (pop-to-buffer buff wtag-pop-action))))
+  (let ((win (get-buffer-window (current-buffer)))
+        (one (one-window-p))
+        (abuf (and (wtag-get :artwork-buffer) (get-buffer (wtag-get :artwork-buffer)))))
+    (fit-window-to-buffer)
+    (cond
+     ((and one abuf (not (window-live-p (get-buffer-window abuf))))
+      (display-buffer-in-direction abuf '((direction . above)))
+      (select-window win))
+     ((and abuf (not (window-live-p (get-buffer-window abuf))))
+      (display-buffer-use-some-window abuf '((direction . nil)))
+      (select-window win))
+     ((null abuf)
+      (message "Artwork buffer not found.")))))
 
 (defun wtag-fit-artwork-toggle ()
   (interactive)
@@ -3487,12 +3569,11 @@ REN が non-nil ならアルバム名を元にバッファ名を更新(リネー
   (let ((pos (point-min))
         result)
     (save-excursion
-      (save-cursor-intangible-mode
-       (while (setq pos (next-single-property-change pos 'old-disk))
-         (let ((beg (next-single-property-change pos 'old-disk))
-               (end (next-single-property-change pos 'end-disk)))
-           (push (cons beg end) result)
-           (setq pos end)))))
+      (while (setq pos (next-single-property-change pos 'old-disk))
+        (let ((beg (next-single-property-change pos 'old-disk))
+              (end (next-single-property-change pos 'end-disk)))
+          (push (cons beg end) result)
+          (setq pos end))))
     result))
 
 (defun wtag-change-disc-number (prefix)
@@ -3934,8 +4015,9 @@ winカカシが漢字ASCII混合の場合、
     (define-key map "\C-c\C-i"      'wtag-artwork-load)
     (define-key map "\C-c\C-o"      'wtag-open-frame)
     (define-key map "\C-c\C-f"      'wtag-fit-artwork-toggle)
+    (define-key map "\M-ss"         'wtag-swap-screen)
     (define-key map "\C-c\C-w"      'wtag-artwork-write)
-    (define-key map [drag-n-drop]   'wtag-mouse-load)
+    ;; (define-key map [drag-n-drop]   'wtag-mouse-load)
     (define-key map [menu-bar wtag] (cons "Wtag" menu-map))
     ;; (define-key menu-map [vis-read-only] '("Visualyse rad-only text" . vis-read-only))
     (define-key menu-map [wtag-point-file-name]
@@ -3943,6 +4025,8 @@ winカカシが漢字ASCII混合の場合、
     (define-key menu-map [wtag-truncate-lines]
       '("Truncate Lines" . wtag-truncate-lines))
     (define-key menu-map [dashes1] '("--"))
+    (define-key menu-map [wtag-swap-screen]
+      '("Swap Screen" . wtag-swap-screen))
     (define-key menu-map [wtag-fit-artwork-toggle]
       '("Fit Artwork Toggle" . wtag-fit-artwork-toggle))
     (define-key menu-map [wtag-open-frame]
@@ -3987,20 +4071,26 @@ winカカシが漢字ASCII混合の場合、
   "<down>"   #'wtag-transpose-lines2-down
   "C-<down>" #'wtag-transpose-lines2-down)
 
+(defun wtag-dnd-protocol-alist-set ()
+  (setq-local dnd-protocol-alist (append wtag-dnd-protocol-alist dnd-protocol-alist)))
+
 (define-derived-mode wtag-writable-mode text-mode "Editable Tag"
   "Music file writable tag mode.
 \\{wtag-writable-mode-map}"
-  (wtag-set :old-content (buffer-string))
+  (or (wtag-get :old-content) (wtag-set :old-content (buffer-string)))
   (let ((inhibit-read-only t))
     (remove-text-properties (point-min) (point-max) '(face nil))
     (wtag-read-only-visualiz))
   (and (wtag-get :artwork-buffer)
+       (null (wtag-get :old-cover))
        (wtag-set :old-cover
                  (with-current-buffer (wtag-get :artwork-buffer)
                    (buffer-string))))
   (wtag-set :old-point (point))
   (set (make-local-variable 'query-replace-skip-read-only) t)
-  (setq-local truncate-lines wtag-truncate-lines))
+  (wtag-dnd-protocol-alist-set)
+  (setq-local truncate-lines wtag-truncate-lines)
+  (cursor-intangible-mode 1))
 
 (defvar wtag-fold-menu-map
   (let ((map (make-sparse-keymap "Fold")))
@@ -4096,12 +4186,12 @@ winカカシが漢字ASCII混合の場合、
     (define-key map "T"               'wtag-invisible-toggle)
     (define-key map [tab]             'wtag-invisible-toggle-and-next)
     (define-key map "\C-c\C-w"        'wtag-artwork-write)
-    (define-key map "\M-ss"           'wtag-initial-sort-function)
+    ;; (define-key map "\M-ss"           'wtag-initial-sort-function)
     ;; (define-key map "o"               'wtag-frame-quit)
     (define-key map "q"               'wtag-quit)
     (define-key map "Q"               'wtag-exit)
     (define-key map "\C-c\C-v"        'wtag-version)
-    (define-key map [drag-n-drop]     'wtag-mouse-load)
+    ;; (define-key map [drag-n-drop]     'wtag-mouse-load)
     (define-key map [mouse-1]         'wtag-music-play-mouse)
     (define-key map "\C-x\C-q"        'wtag-writable-tag)
     (define-key map [menu-bar wtag] (cons "Wtag" menu-map))
@@ -4197,7 +4287,9 @@ winカカシが漢字ASCII混合の場合、
    buffer-display-table 'selective-display
    (vconcat (mapcar
              (lambda (ch) (make-glyph-code ch 'wtag-ellipsis))
-             wtag-ellipsis))))
+             wtag-ellipsis)))
+  (wtag-dnd-protocol-alist-set)
+  (and cursor-intangible-mode (cursor-intangible-mode -1)))
 
 (defvar wtag-image-mode-map
   (let ((map (make-sparse-keymap))
@@ -4207,13 +4299,16 @@ winカカシが漢字ASCII混合の場合、
     ;; (define-key map "\C-c\C-i"      'wtag-artwork-load)
     (define-key map "\C-c\C-c"      'undefined)
     (define-key map "\C-c\C-w"      'wtag-artwork-write)
+    (define-key map "\M-ss"         'wtag-artwork-write)
     (define-key map "Q"             'quit-window)
     (define-key map "q"             'wtag-frame-quit)
     ;; (define-key map "o"             'wtag-frame-quit)
-    (define-key map [drag-n-drop]   'wtag-mouse-load)
+    ;; (define-key map [drag-n-drop]   'wtag-mouse-load)
     (define-key map [menu-bar wtag] (cons "Wtag" menu-map))
     (define-key menu-map [wtag-frame-quit]
                 '(menu-item "Frame Quit" wtag-frame-quit))
+    (define-key menu-map [wtag-swap-screen]
+      '("Swap screen" . wtag-swap-screen))
     (define-key menu-map [wtag-artwork-write]
       '("Write Artwork" . wtag-artwork-write))
     (define-key menu-map [wtag-fit-artwork-toggle]
@@ -4228,7 +4323,9 @@ winカカシが漢字ASCII混合の場合、
 \\{wtag-image-mode-map}"
   (setq-local image-transform-resize wtag-image-auto-resize)
   (setq-local mode-name '("" wtag-image-mode-name (:eval wtag-image-mode-line)))
-  (setq-local mode-line-compact wtag-mode-line-compact))
+  (setq-local mode-line-compact wtag-mode-line-compact)
+  (wtag-dnd-protocol-alist-set)
+  (and cursor-intangible-mode (cursor-intangible-mode -1)))
 
 (defvar wtag-different-cover-mode-map
   (let ((map (make-sparse-keymap))
@@ -4254,6 +4351,7 @@ winカカシが漢字ASCII混合の場合、
   "wtag different alert cover mode."
   :lighter (:eval wtag-different-cover-mode-lighter)
   :init    nil
+  (and cursor-intangible-mode (cursor-intangible-mode -1))
   (use-local-map
    (let ((map (make-sparse-keymap)))
      (set-keymap-parent map wtag-image-mode-map)
