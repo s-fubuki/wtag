@@ -2,7 +2,7 @@
 ;; Copyright (C) 2019 .. 2026 fubuki
 
 ;; Author: fubuki at frill.org
-;; Version: @(#)$Revision: 4.19 $$Name:  $
+;; Version: @(#)$Revision: 4.20 $$Name:  $
 ;; Keywords: multimedia
 
 ;; This program is free software: you can redistribute it and/or modify
@@ -76,7 +76,7 @@
 (defun wtag-set (prop val)
   (setq wtag-works (plist-put wtag-works prop val)))
 
-(defconst wtag-version "@(#)$Revision: 4.19 $$Name:  $")
+(defconst wtag-version "@(#)$Revision: 4.20 $$Name:  $")
 (defconst wtag-emacs-version "GNU Emacs 31.0.91 (build 2, x86_64-w64-mingw32) of 2026-07-25")
 
 (defcustom wtag-without-query '()
@@ -3746,10 +3746,12 @@ PREFIX でディレクトリ指定の通常コピーになる."
 
 (defun wtag-rep-spcae (str)
   "STR 中の特定の文字を空白に置換して戻す.
-特定の文字とは変数 `wtag-safe-sort-code' で指定されたコーディングにできない文字."
-  (let* ((bad (flatten-tree (mapcar #'cdr (wtag-safe-sort-code str))))
-         (cpy (copy-sequence str)))
-    (dolist (i bad cpy) (aset cpy i ?\s))))
+特定の文字とは変数 `wtag-safe-sort-code' で指定されたコーディング不可の文字."
+  (let ((bad (flatten-tree (mapcar #'cdr (wtag-safe-sort-code str))))
+        (vec (vconcat (append str nil))))
+    (dolist (pt bad)
+      (aset vec pt 32))
+    (apply #'string (append vec nil))))
 
 (defun wtag-safe-sjis (lst)
   "LST 中文字列の `wtag-safe-sort-code' にできない文字を SPACE に置換して戻す.
@@ -4235,8 +4237,8 @@ winカカシが漢字ASCII混合の場合、
     (define-key
      menu-map [wtag-fit-artwork-toggle] '("Fit Artwork Toggle" . wtag-fit-artwork-toggle))
     (define-key menu-map [dashes5] '("--"))
-    (define-key menu-map [mark] (list 'menu-item "Mark" wtag-mark-menu-map))
-    (define-key menu-map [fold] (list 'menu-item "Fold" wtag-fold-menu-map))
+    (define-key menu-map [mark] `(menu-item "Mark" ,wtag-mark-menu-map))
+    (define-key menu-map [fold] `(menu-item "Fold" ,wtag-fold-menu-map))
     (define-key menu-map [dashes6] '("--"))
     (define-key
      menu-map [wtag-writable-tag]

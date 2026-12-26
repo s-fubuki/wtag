@@ -1,5 +1,11 @@
 # -*- mode: org -*-
 #+OPTIONS: H:1
+* Sat Dec 26 09:46:52 2026
+** wtag.el: 4.20
+*** fix: Emacs 31 対策.
+ `wtag-rep-spcae' (kakasi で扱えない文字を SPACE に置換する関数)を
+ `aset' の仕様変更に合わせアプローチを変更.
+
 * Sat Oct 31 09:04:57 2026
 ** mf-lib-flac.el: 2.2
 *** fix: `mf-flac-tag-read'
